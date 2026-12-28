@@ -11,11 +11,16 @@ USED = re.compile(r"""\bt\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")
 CHOICE = re.compile(r"""t\(item\.access === "view" \? "([^"]+)" : "([^"]+)\"""")
 
 
-def _dictionary() -> dict[str, str]:
-    """Return the English dictionary of the cards."""
+def _dictionaries() -> dict[str, dict[str, str]]:
+    """Return each card dictionary, keyed by language."""
     source = (WWW / "brainstorm-i18n.js").read_text("utf-8")
-    block = source[source.index("en: {") + 5 : source.index("  },\n};")]
-    return json.loads("{" + block.rstrip().rstrip(",") + "}")
+    source = source.split("const DICTIONARIES = {", 1)[1].split("\n};", 1)[0]
+    return {
+        language: json.loads("{" + body.rstrip().rstrip(",") + "}")
+        for language, body in re.findall(
+            r"^  ([a-z]+): \{\n(.*?)^  \},$", source, re.MULTILINE | re.DOTALL
+        )
+    }
 
 
 def _used_texts() -> set[str]:
@@ -40,20 +45,30 @@ def _used_texts() -> set[str]:
 
 def test_every_card_text_has_a_translation() -> None:
     """A missing translation would show German text to everyone else."""
-    assert _used_texts() - set(_dictionary()) == set()
+    assert _used_texts() - set(_dictionaries()["en"]) == set()
 
 
 def test_no_unused_translations() -> None:
     """Translations of texts that are gone only mislead."""
-    assert set(_dictionary()) - _used_texts() == set()
+    used = _used_texts()
+    for language, dictionary in _dictionaries().items():
+        assert set(dictionary) - used == set(), language
 
 
 def test_translations_keep_their_values() -> None:
     """A translation shows the same values as the German text."""
-    for german, english in _dictionary().items():
-        assert sorted(re.findall(r"{(\w+)}", german)) == sorted(
-            re.findall(r"{(\w+)}", english)
-        ), german
+    for language, dictionary in _dictionaries().items():
+        for german, translated in dictionary.items():
+            assert sorted(re.findall(r"{(\w+)}", german)) == sorted(
+                re.findall(r"{(\w+)}", translated)
+            ), (language, german)
+
+
+def test_dutch_covers_every_card_text() -> None:
+    """Every card text is available in Dutch without falling back to English."""
+    dictionaries = _dictionaries()
+    assert dictionaries["nl"].keys() == dictionaries["en"].keys()
+    assert all(text.strip() for text in dictionaries["nl"].values())
 
 
 def test_cards_load_the_texts_of_their_own_version() -> None:
